@@ -32,11 +32,37 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 BASE_DIR = Path(__file__).resolve().parent
-DOWNLOADS_DIR = BASE_DIR / "downloads"
 WEB_DIR = BASE_DIR / "web" if (BASE_DIR / "web" / "index.html").exists() else BASE_DIR
 COOKIES_FILE = BASE_DIR / "cookies.txt"
+
+# Termux (Android): the app lives in private app storage, so downloads go to
+# shared storage instead — that is where the tablet's Files app can see them.
+# termux-setup-storage creates ~/storage/downloads -> /sdcard/Download.
+IS_TERMUX = "com.termux" in os.environ.get("PREFIX", "")
+
+
+def default_downloads_dir():
+    env = os.environ.get("MEDIA_DOWNLOADER_DIR")
+    if env:
+        return Path(env).expanduser()
+    if IS_TERMUX:
+        shared = Path.home() / "storage" / "downloads"
+        if shared.exists():
+            return shared / "media-downloader"
+    return BASE_DIR / "downloads"
+
+
+DOWNLOADS_DIR = default_downloads_dir()
+
+
+def install_hint(tool):
+    if IS_TERMUX:
+        return "ثبّته: bash install-termux.sh"
+    if platform.system() == "Windows":
+        return "شغّل start.bat أو: pip install " + tool
+    return "شغّل start.sh أو: pip install " + tool
 
 MAX_WORKERS = 1   # one job at a time keeps filenames from colliding
 MAX_PLAYLIST_ITEMS = 300
@@ -172,7 +198,7 @@ def is_probably_image_url(url):
 def probe(url):
     """Ask yt-dlp what this link is: a single video or a playlist."""
     if not YTDLP:
-        raise RuntimeError("yt-dlp غير مثبّت. شغّل start.bat أو: pip install yt-dlp")
+        raise RuntimeError("yt-dlp غير مثبّت. " + install_hint("yt-dlp"))
 
     cmd = list(YTDLP) + [
         "-J", "--no-warnings", "--no-color", "--flat-playlist",
@@ -304,7 +330,7 @@ def build_command(job):
 
 def build_gallery_command(job):
     if not GALLERYDL:
-        raise RuntimeError("gallery-dl غير مثبّت. شغّل start.bat أو: pip install gallery-dl")
+        raise RuntimeError("gallery-dl غير مثبّت. " + install_hint("gallery-dl"))
     cmd = list(GALLERYDL) + [
         "-d", str(out_dir_for("images")),
         "--no-mtime",
@@ -319,7 +345,7 @@ def build_gallery_command(job):
 
 def build_ytdlp_command(job):
     if not YTDLP:
-        raise RuntimeError("yt-dlp غير مثبّت. شغّل start.bat أو: pip install yt-dlp")
+        raise RuntimeError("yt-dlp غير مثبّت. " + install_hint("yt-dlp"))
 
     mode = job["mode"]
     q = job["quality"]
@@ -680,13 +706,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "الملف غير موجود"}, 404)
 
             if path == "/api/open-folder":
-                if platform.system() == "Windows":
-                    os.startfile(str(DOWNLOADS_DIR))   # noqa
-                elif platform.system() == "Darwin":
-                    subprocess.Popen(["open", str(DOWNLOADS_DIR)])
-                else:
-                    subprocess.Popen(["xdg-open", str(DOWNLOADS_DIR)])
-                return self.send_json({"ok": True})
+                opened = False
+                try:
+                    if platform.system() == "Windows":
+                        os.startfile(str(DOWNLOADS_DIR))   # noqa
+                        opened = True
+                    elif platform.system() == "Darwin":
+                        subprocess.Popen(["open", str(DOWNLOADS_DIR)])
+                        opened = True
+                    elif IS_TERMUX:
+                        opened = False   # shared storage: open it from the Files app
+                    elif shutil.which("xdg-open"):
+                        subprocess.Popen(["xdg-open", str(DOWNLOADS_DIR)])
+                        opened = True
+                except Exception:
+                    opened = False
+                return self.send_json({"ok": True, "opened": opened})
 
             return self.send_text("not found", 404)
         except RuntimeError as exc:
@@ -702,6 +737,7 @@ class Handler(BaseHTTPRequestHandler):
         return {
             "version": APP_VERSION,
             "platform": platform.system(),
+            "is_termux": IS_TERMUX,
             "versions": tool_versions(),
             "downloads_dir": str(DOWNLOADS_DIR),
             "cookies_file": COOKIES_FILE.exists(),
@@ -848,9 +884,11 @@ def main():
     print("  ffmpeg     : %s" % (versions["ffmpeg"] or "غير مثبّت ✗ (مطلوب للدمج و mp3)"))
     print("  التحميلات  : %s" % DOWNLOADS_DIR)
     print("-" * 58)
-    print("  على اللابتوب : http://127.0.0.1:%d" % args.port)
+    print("  افتح هنا     : http://127.0.0.1:%d" % args.port)
     for u in lan_urls(args.port):
-        print("  على التابلت  : %s" % u)
+        print("  من جهاز تاني : %s" % u)
+    if IS_TERMUX:
+        print("  الملفات بتنزل في مجلد Download/media-downloader — تلاقيها من مدير الملفات")
     print("-" * 58)
     print("  سيب الشاشة دي مفتوحة. للإغلاق: Ctrl+C")
     print()

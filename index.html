@@ -253,7 +253,11 @@ async function loadStatus() {
     add("yt-dlp " + (s.versions.yt_dlp || "—"), !!s.versions.yt_dlp);
     add("ffmpeg " + (s.versions.ffmpeg || "—"), !!s.versions.ffmpeg);
     add("gallery-dl " + (s.versions.gallery_dl || "—"), !!s.versions.gallery_dl);
-    if (s.lan_urls && s.lan_urls.length) $("#lan").textContent = "من التابلت على نفس الواي فاي: " + s.lan_urls.join("  ·  ");
+    if (s.is_termux) {
+      $("#lan").textContent = "الملفات بتنزل في مجلد Download/media-downloader على التابلت — تلاقيها من مدير الملفات";
+    } else if (s.lan_urls && s.lan_urls.length) {
+      $("#lan").textContent = "من التابلت على نفس الواي فاي: " + s.lan_urls.join("  ·  ");
+    }
   } catch (e) { /* server not up yet */ }
 }
 
@@ -487,8 +491,10 @@ $("#clearJobs").onclick = async () => {
 $("#openFolder").onclick = async () => {
   try {
     const r = await fetch("/api/open-folder", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error();
-  } catch (e) { alert("المجلد بيتفتح من على اللابتوب نفسه بس."); }
+    if (d.opened === false) alert("الملفات في مجلد Download/media-downloader — افتحه من مدير الملفات على الجهاز.");
+  } catch (e) { alert("المجلد بيتفتح من الجهاز اللي شغال عليه التطبيق بس."); }
 };
 
 loadStatus();
